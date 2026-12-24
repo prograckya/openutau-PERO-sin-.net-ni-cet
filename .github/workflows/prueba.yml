@@ -1,0 +1,72 @@
+
+name: ARPA Build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Descargar OpenUtau
+        uses: actions/checkout@v4
+        with:
+          repository: stakira/OpenUtau
+
+      - name: Instalar .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Configurar MiniAudio
+        shell: pwsh
+        run: |
+          $f = 'OpenUtau/Views/SplashWindow.axaml.cs'
+          $old = 'OS.IsWindows() && Core.Util.Preferences.Default.AudioBackEnd == 0'
+          $c = Get-Content $f -Raw
+          if (-not $c.Contains($old)) { throw 'No se encontro la linea de audio' }
+          $c.Replace($old, 'false') | Set-Content $f
+
+      - name: Verificar phonemizers ARPA
+        shell: pwsh
+        run: |
+          $files = @(
+            "OpenUtau.Plugin.Builtin/ArpasingPhonemizer.cs",
+            "OpenUtau.Plugin.Builtin/ArpasingPlusPhonemizer.cs"
+          )
+          foreach ($file in $files) {
+            if (!(Test-Path $file)) {
+              throw "Falta el archivo: $file"
+            }
+            Write-Host "Encontrado: $file"
+          }
+
+      - name: Conservar clases para AOT
+        shell: pwsh
+        run: |
+          $f = 'OpenUtau/OpenUtau.csproj'
+          $roots = @'
+          <ItemGroup>
+            <TrimmerRootAssembly Include="OpenUtau" />
+            <TrimmerRootAssembly Include="OpenUtau.Core" />
+            <TrimmerRootAssembly Include="OpenUtau.Plugin.Builtin" />
+            <TrimmerRootAssembly Include="YamlDotNet" />
+            <TrimmerRootAssembly Include="System.Collections" />
+          </ItemGroup>
+          '@
+          $c = Get-Content $f -Raw
+          if ($c.Contains('TrimmerRootAssembly Include="OpenUtau.Plugin.Builtin"')) {
+            Write-Host "Las clases Builtin ya estan protegidas"
+          } else {
+            $c.Replace('</Project>', "$roots`n</Project>") | Set-Content $f
+          }
+
+      - name: Publicar con Native AOT
+        run: dotnet publish OpenUtau -c Release -r win-x64 -p:PublishAot=true -p:PublishReadyToRun=false -p:TreatWarningsAsErrors=false -p:TrimMode=partial -p:IlcTrimMetadata=false -o out
+
+      - name: Subir compilación
+        uses: actions/upload-artifact@v4
+        with:
+          name: ARPA-Build
+          path: out
