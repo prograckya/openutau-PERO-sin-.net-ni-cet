@@ -1,0 +1,50 @@
+name: prueba-gui
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Crear ventana de prueba
+        shell: bash
+        run: |
+          mkdir app && cd app
+          cat > app.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>WinExe</OutputType>
+              <TargetFramework>net10.0</TargetFramework>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="Avalonia" Version="12.1.3" />
+              <PackageReference Include="Avalonia.Desktop" Version="12.1.3" />
+              <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.3" />
+            </ItemGroup>
+          </Project>
+          XML
+          cat > Program.cs <<'CS'
+          using Avalonia;
+          using Avalonia.Controls;
+          using Avalonia.Controls.ApplicationLifetimes;
+          using Avalonia.Themes.Fluent;
+
+          AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
+
+          class App : Application {
+              public override void Initialize() => Styles.Add(new FluentTheme());
+              public override void OnFrameworkInitializationCompleted() {
+                  if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime d)
+                      d.MainWindow = new Window { Title = "Prueba GUI", Width = 400, Height = 200,
+                          Content = new TextBlock { Text = "La GUI funciona :)" } };
+                  base.OnFrameworkInitializationCompleted();
+              }
+          }
+          CS
+          dotnet publish -c Release -r win-x64 --self-contained -o ../out/normal
+          dotnet publish -c Release -r win-x64 -p:PublishAot=true -o ../out/aot
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prueba-gui
+          path: out
