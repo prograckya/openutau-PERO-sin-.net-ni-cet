@@ -26,20 +26,49 @@ jobs:
           $old = 'OS.IsWindows() && Core.Util.Preferences.Default.AudioBackEnd == 0'
           $c = Get-Content $f -Raw
           if (-not $c.Contains($old)) { throw 'No se encontro la linea de audio' }
-          $c.Replace($old, 'false') | Set-Content $f
+          $c.Replace($old, 'false') | Set-Content $f -Encoding utf8
 
-      - name: Verificar phonemizers ARPA
+      - name: Verificar recursos ARPAsing+
         shell: pwsh
         run: |
-          $files = @(
-            "OpenUtau.Plugin.Builtin/ArpasingPhonemizer.cs",
-            "OpenUtau.Plugin.Builtin/ArpasingPlusPhonemizer.cs"
-          )
-          foreach ($file in $files) {
-            if (!(Test-Path $file)) {
-              throw "Falta el archivo: $file"
-            }
-            Write-Host "Encontrado: $file"
+          $f = 'OpenUtau.Plugin.Builtin/ArpasingPlusPhonemizer.cs'
+          if (!(Test-Path $f)) { throw 'No existe ArpasingPlusPhonemizer.cs' }
+          $c = Get-Content $f -Raw
+          if (!$c.Contains('Data.Resources.arpasing_template')) {
+            throw 'No se encontro el recurso original arpasing_template'
+          }
+          Write-Host 'ARPAsing+ y su diccionario integrado encontrados.'
+
+      - name: Reemplazar DIFFS EN+ por EN ARPA+
+        shell: pwsh
+        run: |
+          $f = 'OpenUtau.Core/DiffSinger/Phonemizers/DiffSingerARPAPlusEnglishPhonemizer.cs'
+          $old = '[Phonemizer("DiffSinger English+ Phonemizer", "DIFFS EN+", language: "EN", author: "Cadlaxa")]'
+          $c = Get-Content $f -Raw
+          if (!$c.Contains($old)) { throw 'No se encontro el atributo DIFFS EN+' }
+          $c.Replace($old, '// ' + $old) | Set-Content $f -Encoding utf8
+          Write-Host 'DIFFS EN+ desactivado del selector.'
+
+      - name: Registrar EN ARPA+ para Native AOT
+        shell: pwsh
+        run: |
+          $f = 'OpenUtau/Views/SplashWindow.axaml.cs'
+          $c = Get-Content $f -Raw
+
+          $marker = 'PhonemizerFactory.Get(typeof(OpenUtau.Plugin.Builtin.ArpasingPlusPhonemizer))'
+          if ($c.Contains($marker)) {
+            Write-Host 'EN ARPA+ ya esta registrado.'
+          } else {
+            $match = [regex]::Match($c, '(?m)^([ \t]*)ToolsManager\.Inst\.Initialize\(\);')
+            if (!$match.Success) { throw 'No se encontro ToolsManager.Initialize()' }
+
+            $indent = $match.Groups[1].Value
+            $insert = $match.Value + "`r`n" +
+              $indent + '_ = OpenUtau.Api.PhonemizerFactory.Get(typeof(OpenUtau.Plugin.Builtin.ArpasingPlusPhonemizer));' + "`r`n" +
+              $indent + 'OpenUtau.Api.PhonemizerFactory.BuildList();'
+
+            $c = $c.Remove($match.Index, $match.Length).Insert($match.Index, $insert)
+            Set-Content $f $c -Encoding utf8
           }
 
       - name: Conservar clases para AOT
@@ -56,10 +85,9 @@ jobs:
           </ItemGroup>
           '@
           $c = Get-Content $f -Raw
-          if ($c.Contains('TrimmerRootAssembly Include="OpenUtau.Plugin.Builtin"')) {
-            Write-Host "Las clases Builtin ya estan protegidas"
-          } else {
-            $c.Replace('</Project>', "$roots`n</Project>") | Set-Content $f
+          if (!$c.Contains('TrimmerRootAssembly Include="OpenUtau.Plugin.Builtin"')) {
+            $c = $c.Replace('</Project>', "$roots`n</Project>")
+            Set-Content $f $c -Encoding utf8
           }
 
       - name: Publicar con Native AOT
